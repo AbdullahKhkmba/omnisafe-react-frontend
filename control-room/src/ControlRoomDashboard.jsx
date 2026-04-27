@@ -176,9 +176,103 @@ const css = `
   }
 
   .btn-confirm-no:hover { border-color: #94a3b8; }
+
+  .tab-btn {
+    background: transparent;
+    color: #64748b;
+    border: none;
+    border-bottom: 2px solid transparent;
+    padding: 12px 24px;
+    font-family: 'Rajdhani', sans-serif;
+    font-size: 14px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    cursor: pointer;
+    transition: color 0.2s, border-color 0.2s;
+  }
+
+  .tab-btn:hover { color: #94a3b8; }
+
+  .tab-btn.active {
+    color: #e2e8f0;
+    border-bottom-color: #dc2626;
+  }
+
+  .history-session-card {
+    background: #0f1318;
+    border: 1px solid #1e2530;
+    border-radius: 10px;
+    padding: 20px 24px;
+    margin-bottom: 16px;
+  }
+
+  .history-room-item {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 10px 0;
+    border-bottom: 1px solid #1e2530;
+  }
+
+  .history-room-item:last-child { border-bottom: none; }
+
+  .completion-badge {
+    background: #14532d;
+    color: #22c55e;
+    padding: 4px 10px;
+    border-radius: 4px;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 12px;
+    font-weight: 700;
+  }
+
+  .incomplete-badge {
+    background: #450a0a;
+    color: #ef4444;
+    padding: 4px 10px;
+    border-radius: 4px;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 12px;
+    font-weight: 700;
+  }
 `
 
-function RoomCard({ room, sessionActive }) {
+// Format duration in mm:ss or hh:mm:ss
+function formatDuration(ms) {
+  if (!ms) return '--:--'
+  const totalSeconds = Math.floor(ms / 1000)
+  const hours = Math.floor(totalSeconds / 3600)
+  const minutes = Math.floor((totalSeconds % 3600) / 60)
+  const seconds = totalSeconds % 60
+  if (hours > 0) {
+    return `${hours.toString().padStart(2, '0')}:${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`
+  }
+  return `${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`
+}
+
+// Calculate duration from start time to completion time
+function calculateDuration(startTime, completedAt) {
+  if (!startTime || !completedAt) return null
+  return new Date(completedAt) - new Date(startTime)
+}
+
+function RoomCard({ room, sessionActive, sessionStartTime }) {
+  const [currentTime, setCurrentTime] = useState(() => Date.now())
+  const intervalRef = useRef(null)
+
+  useEffect(() => {
+    if (sessionActive && room.completed_at) {
+      if (intervalRef.current) clearInterval(intervalRef.current)
+      return () => {}
+    }
+    if (sessionActive && !room.completed_at) {
+      intervalRef.current = setInterval(() => setCurrentTime(Date.now()), 1000)
+      return () => { if (intervalRef.current) clearInterval(intervalRef.current) }
+    }
+    return () => {}
+  }, [sessionActive, room.completed_at])
+
   const pct = room.total_capacity > 0 ? room.current_headcount / room.total_capacity : 0
   const atCapacity = room.current_headcount >= room.total_capacity
 
@@ -186,6 +280,11 @@ function RoomCard({ room, sessionActive }) {
   if (sessionActive) variant = atCapacity ? 'safe' : 'danger'
 
   const barColor = variant === 'danger' ? '#dc2626' : variant === 'safe' ? '#16a34a' : '#3b82f6'
+
+  // Calculate completion timer
+  const completionTime = room.completed_at 
+    ? calculateDuration(sessionStartTime, room.completed_at)
+    : (sessionActive && sessionStartTime ? currentTime - new Date(sessionStartTime).getTime() : null)
 
   return (
     <div className={`room-card ${sessionActive ? variant : ''}`}>
@@ -204,6 +303,30 @@ function RoomCard({ room, sessionActive }) {
           style={{ width: `${Math.min(pct * 100, 100)}%`, background: barColor }}
         />
       </div>
+
+      {/* Completion Timer */}
+      {sessionActive && (
+        <div style={{ 
+          marginTop: 8, 
+          padding: '10px 12px', 
+          background: atCapacity ? '#0a110d' : '#140a0a', 
+          borderRadius: 6,
+          border: `1px solid ${atCapacity ? '#14532d' : '#7f1d1d'}`
+        }}>
+          <span style={{ fontSize: 10, letterSpacing: '0.1em', color: '#64748b', textTransform: 'uppercase' }}>
+            {atCapacity ? 'Completed in' : 'Time elapsed'}
+          </span>
+          <div style={{ 
+            fontFamily: "'JetBrains Mono', monospace", 
+            fontSize: 24, 
+            fontWeight: 700,
+            color: atCapacity ? '#22c55e' : '#ef4444',
+            marginTop: 4
+          }}>
+            {formatDuration(completionTime)}
+          </div>
+        </div>
+      )}
 
       {sessionActive && !atCapacity && (
         <p style={{ fontSize: 13, color: '#ef4444', fontFamily: "'JetBrains Mono', monospace", letterSpacing: '0.03em' }}>
@@ -258,6 +381,144 @@ function ConfirmModal({ onConfirm, onCancel }) {
   )
 }
 
+// History Tab Component
+function HistoryTab({ sessions }) {
+  const formatDateTime = (isoString) => {
+    if (!isoString) return 'N/A'
+    const date = new Date(isoString)
+    return date.toLocaleString('en-GB', { 
+      day: '2-digit', 
+      month: '2-digit', 
+      year: 'numeric',
+      hour: '2-digit', 
+      minute: '2-digit'
+    })
+  }
+
+  if (sessions.length === 0) {
+    return (
+      <div style={{ padding: 40, textAlign: 'center' }}>
+        <p style={{ color: '#64748b', fontFamily: "'JetBrains Mono', monospace", fontSize: 14 }}>
+          No previous sessions found
+        </p>
+      </div>
+    )
+  }
+
+  return (
+    <div style={{ padding: '28px 32px', maxWidth: 1350, width: '100%', margin: '0 auto' }}>
+      {sessions.map((session) => {
+        const allCompleted = session.rooms?.every(r => r.completed_at) || false
+        const completedRooms = session.rooms?.filter(r => r.completed_at) || []
+        const totalCompletionTime = completedRooms.reduce((sum, r) => {
+          const duration = calculateDuration(session.started_at, r.completed_at)
+          return sum + (duration || 0)
+        }, 0)
+
+        return (
+          <div key={session.session_id} className="history-session-card">
+            {/* Header with Session ID and Status */}
+            <div style={{ marginBottom: 20 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 12 }}>
+                <span style={{ fontSize: 10, letterSpacing: '0.15em', color: '#64748b', textTransform: 'uppercase', fontWeight: 600 }}>
+                  SESSION ID:
+                </span>
+                <span style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 12, color: '#fca5a5', fontWeight: 700, letterSpacing: '0.05em' }}>
+                  {session.session_id.substring(0, 8)}...
+                </span>
+              </div>
+              
+              {/* Status Badge */}
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                {allCompleted ? (
+                  <span style={{ background: '#14532d', color: '#22c55e', padding: '4px 12px', borderRadius: 4, fontSize: 11, fontWeight: 700, letterSpacing: '0.05em', textTransform: 'uppercase' }}>
+                    ✓ All Rooms Complete
+                  </span>
+                ) : (
+                  <span style={{ background: '#450a0a', color: '#ef4444', padding: '4px 12px', borderRadius: 4, fontSize: 11, fontWeight: 700, letterSpacing: '0.05em', textTransform: 'uppercase' }}>
+                    ✗ Incomplete
+                  </span>
+                )}
+              </div>
+            </div>
+
+            {/* Timeline */}
+            <div style={{ background: '#0b0e13', padding: 12, borderRadius: 8, marginBottom: 16, borderLeft: `3px solid ${allCompleted ? '#14532d' : '#450a0a'}` }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+                <div>
+                  <p style={{ fontSize: 10, letterSpacing: '0.1em', color: '#64748b', textTransform: 'uppercase', marginBottom: 4 }}>
+                    Started
+                  </p>
+                  <p style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 13, color: '#e2e8f0' }}>
+                    {formatDateTime(session.started_at)}
+                  </p>
+                </div>
+                
+                <div style={{ fontSize: 20, color: '#64748b' }}>→</div>
+                
+                <div>
+                  <p style={{ fontSize: 10, letterSpacing: '0.1em', color: '#64748b', textTransform: 'uppercase', marginBottom: 4 }}>
+                    Ended
+                  </p>
+                  <p style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 13, color: '#e2e8f0' }}>
+                    {formatDateTime(session.ended_at)}
+                  </p>
+                </div>
+
+                <div style={{ textAlign: 'right' }}>
+                  <p style={{ fontSize: 10, letterSpacing: '0.1em', color: '#64748b', textTransform: 'uppercase', marginBottom: 4 }}>
+                    Total Time
+                  </p>
+                  <p style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 13, fontWeight: 700, color: '#e2e8f0' }}>
+                    {calculateDuration(session.started_at, session.ended_at) ? formatDuration(calculateDuration(session.started_at, session.ended_at)) : 'N/A'}
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            {/* Rooms List */}
+            <div style={{ borderTop: '1px solid #1e2530', paddingTop: 12 }}>
+              {session.rooms?.map((room) => {
+                const isComplete = !!room.completed_at
+                const duration = calculateDuration(session.started_at, room.completed_at)
+                
+                return (
+                  <div key={room.id} className="history-room-item">
+                    <div>
+                      <p style={{ fontSize: 14, fontWeight: 600, color: '#e2e8f0', marginBottom: 4 }}>
+                        {room.name}
+                      </p>
+                      <p style={{ fontSize: 12, color: '#64748b' }}>
+                        {room.final_headcount} / {room.total_capacity} accounted
+                      </p>
+                    </div>
+                    <div>
+                      {isComplete ? (
+                        <div style={{ textAlign: 'right' }}>
+                          <p style={{ fontSize: 10, letterSpacing: '0.1em', color: '#22c55e', textTransform: 'uppercase', marginBottom: 2, fontWeight: 600 }}>
+                            Completed
+                          </p>
+                          <span className="completion-badge">
+                            {formatDuration(duration)}
+                          </span>
+                        </div>
+                      ) : (
+                        <span className="incomplete-badge">
+                          ✗ Not completed
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
 export default function ControlRoomDashboard() {
   const [rooms, setRooms] = useState([])
   const [sessionActive, setSessionActive] = useState(false)
@@ -265,16 +526,22 @@ export default function ControlRoomDashboard() {
   const [confirmDeactivate, setConfirmDeactivate] = useState(false)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState(null)
+  const [activeTab, setActiveTab] = useState('live')
+  const [historySessions, setHistorySessions] = useState([])
+  const [currentTime, setCurrentTime] = useState(() => Date.now())
   const intervalRef = useRef(null)
+  const historyIntervalRef = useRef(null)
 
   const fetchRooms = useCallback(async () => {
     try {
       const res = await fetch(`${API}/rooms`)
       if (!res.ok) throw new Error(`Rooms fetch failed: ${res.status}`)
-      setRooms(await res.json())
+      const data = await res.json()
+      setRooms(Array.isArray(data) ? data : data.rooms || [])
       setError(null)
-    } catch (e) {
-      setError(e.message)
+    } catch (err) {
+      setError(err.message)
+      setRooms([])
     }
   }, [])
 
@@ -287,8 +554,20 @@ export default function ControlRoomDashboard() {
       setSessionData(data)
       setSessionActive(true)
     } catch {
+      // Silently handle 404 and network errors when no active session
       setSessionActive(false)
       setSessionData(null)
+    }
+  }, [])
+
+  const fetchHistory = useCallback(async () => {
+    try {
+      const res = await fetch(`${API}/emergency-sessions`)
+      if (!res.ok) throw new Error(`History fetch failed: ${res.status}`)
+      const data = await res.json()
+      setHistorySessions(data)
+    } catch (e) {
+      console.error('History fetch error:', e.message)
     }
   }, [])
 
@@ -302,6 +581,41 @@ export default function ControlRoomDashboard() {
     intervalRef.current = setInterval(poll, POLL_MS)
     return () => clearInterval(intervalRef.current)
   }, [poll])
+
+  // Update current time for timers
+  useEffect(() => {
+    if (sessionActive) {
+      const timerInterval = setInterval(() => setCurrentTime(Date.now()), 1000)
+      return () => clearInterval(timerInterval)
+    }
+    return () => {}
+  }, [sessionActive])
+
+  // Fetch history when switching to history tab
+  useEffect(() => {
+    if (activeTab === 'history') {
+      fetchHistory()
+      historyIntervalRef.current = setInterval(fetchHistory, 10000)
+      return () => clearInterval(historyIntervalRef.current)
+    }
+  }, [activeTab, fetchHistory])
+
+  // Calculate global completion time
+  const getGlobalCompletionTime = () => {
+    if (!sessionData?.started_at) return null
+    const completedRooms = rooms.filter(r => r.completed_at)
+    if (completedRooms.length === 0) return null
+    
+    // Find the latest completion time across all rooms
+    const latestCompletion = completedRooms.reduce((latest, room) => {
+      if (!room.completed_at) return latest
+      const roomTime = new Date(room.completed_at).getTime()
+      return (!latest || roomTime > latest) ? roomTime : latest
+    }, null)
+    
+    if (!latestCompletion) return null
+    return latestCompletion - new Date(sessionData.started_at).getTime()
+  }
 
   const activateSession = async () => {
     setLoading(true)
@@ -342,9 +656,18 @@ export default function ControlRoomDashboard() {
     }
   }
 
-  const totalHeadcount = rooms.reduce((s, r) => s + r.current_headcount, 0)
-  const totalCapacity  = rooms.reduce((s, r) => s + r.total_capacity, 0)
-  const roomsAtRisk    = sessionActive ? rooms.filter(r => r.headcount < r.capacity).length : 0
+  const totalHeadcount = (rooms || []).reduce((s, r) => s + (r.current_headcount || 0), 0)
+  const totalCapacity  = (rooms || []).reduce((s, r) => s + (r.total_capacity || 0), 0)
+  const roomsAtRisk    = sessionActive ? (rooms || []).filter(r => (r.current_headcount || 0) < (r.total_capacity || 0)).length : 0
+  const roomsCompleted = sessionActive ? (rooms || []).filter(r => r.completed_at).length : 0
+  const allRoomsCompleted = sessionActive && roomsCompleted === (rooms || []).length && (rooms || []).length > 0
+
+  // Calculate global timer
+  const globalTimer = sessionActive 
+    ? (allRoomsCompleted 
+        ? getGlobalCompletionTime() 
+        : (sessionData?.started_at ? currentTime - new Date(sessionData.started_at).getTime() : null))
+    : null
 
   return (
     <>
@@ -370,8 +693,7 @@ export default function ControlRoomDashboard() {
             alignItems: 'center',
             justifyContent: 'space-between',
             gap: 16,
-          }}
-        >
+          }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
             {sessionActive && (
               <span className="blink" style={{ display: 'inline-block', width: 10, height: 10, borderRadius: '50%', background: '#f87171' }} />
@@ -386,9 +708,9 @@ export default function ControlRoomDashboard() {
             }}>
               {sessionActive ? 'Emergency session active' : 'No active session'}
             </span>
-            {sessionData?.startedAt && (
+            {sessionData?.started_at && (
               <span style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 12, color: '#f87171', opacity: 0.7 }}>
-                since {new Date(sessionData.startedAt).toLocaleTimeString()}
+                since {new Date(sessionData.started_at).toLocaleTimeString()}
               </span>
             )}
           </div>
@@ -407,6 +729,27 @@ export default function ControlRoomDashboard() {
           </div>
         </div>
 
+        {/* ── Tab Navigation ── */}
+        <div style={{
+          background: '#0b0e13',
+          borderBottom: '1px solid #1e2530',
+          display: 'flex',
+          padding: '0 32px',
+        }}>
+          <button 
+            className={`tab-btn ${activeTab === 'live' ? 'active' : ''}`}
+            onClick={() => setActiveTab('live')}
+          >
+            Live
+          </button>
+          <button 
+            className={`tab-btn ${activeTab === 'history' ? 'active' : ''}`}
+            onClick={() => setActiveTab('history')}
+          >
+            History
+          </button>
+        </div>
+
         {/* ── Summary row ── */}
         <div style={{
           padding: '20px 32px',
@@ -419,6 +762,7 @@ export default function ControlRoomDashboard() {
             { label: 'Total headcount', value: `${totalHeadcount} / ${totalCapacity}`, color: '#e2e8f0' },
             { label: 'Rooms', value: rooms.length, color: '#e2e8f0' },
             ...(sessionActive ? [{ label: 'Rooms with missing personnel', value: roomsAtRisk, color: roomsAtRisk > 0 ? '#ef4444' : '#22c55e' }] : []),
+            ...(sessionActive ? [{ label: 'Rooms completed', value: `${roomsCompleted} / ${rooms.length}`, color: allRoomsCompleted ? '#22c55e' : '#e2e8f0' }] : []),
           ].map(stat => (
             <div key={stat.label} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
               <span style={{ fontSize: 11, letterSpacing: '0.1em', textTransform: 'uppercase', color: '#475569', fontWeight: 500 }}>
@@ -431,6 +775,47 @@ export default function ControlRoomDashboard() {
           ))}
         </div>
 
+        {/* ── Global Completion Timer ── */}
+        {sessionActive && (
+          <div style={{
+            padding: '16px 32px',
+            background: allRoomsCompleted ? '#0a110d' : '#140a0a',
+            borderBottom: `1px solid ${allRoomsCompleted ? '#14532d' : '#7f1d1d'}`,
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+          }}>
+            <div>
+              <span style={{ fontSize: 11, letterSpacing: '0.1em', color: '#64748b', textTransform: 'uppercase' }}>
+                {allRoomsCompleted ? 'All rooms completed' : 'Time since activation'}
+              </span>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
+              <span style={{ 
+                fontFamily: "'JetBrains Mono', monospace", 
+                fontSize: 32, 
+                fontWeight: 700,
+                color: allRoomsCompleted ? '#22c55e' : '#ef4444'
+              }}>
+                {formatDuration(globalTimer)}
+              </span>
+              {allRoomsCompleted && (
+                <span style={{ 
+                  background: '#14532d', 
+                  color: '#22c55e', 
+                  padding: '6px 12px', 
+                  borderRadius: 4,
+                  fontSize: 12,
+                  fontWeight: 700,
+                  letterSpacing: '0.05em'
+                }}>
+                  ✓ COMPLETE
+                </span>
+              )}
+            </div>
+          </div>
+        )}
+
         {/* ── Error bar ── */}
         {error && (
           <div style={{ background: '#450a0a', borderBottom: '1px solid #7f1d1d', padding: '10px 32px' }}>
@@ -440,24 +825,36 @@ export default function ControlRoomDashboard() {
           </div>
         )}
 
-        {/* ── Room grid ── */}
-        <div style={{
-          flex: 1,
-          padding: '28px 32px',
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))',
-          gap: 16,
-          alignContent: 'start',
-        }}>
-          {rooms.length === 0 && !error && (
-            <p style={{ color: '#334155', fontFamily: "'JetBrains Mono', monospace", fontSize: 14, gridColumn: '1/-1' }}>
-              Loading rooms…
-            </p>
-          )}
-          {rooms.map(room => (
-            <RoomCard key={room.id} room={room} sessionActive={sessionActive} />
-          ))}
-        </div>
+        {/* ── Content based on active tab ── */}
+        {activeTab === 'live' ? (
+          <>
+            {/* ── Room grid ── */}
+            <div style={{
+              flex: 1,
+              padding: '28px 32px',
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))',
+              gap: 16,
+              alignContent: 'start',
+            }}>
+              {rooms.length === 0 && !error && (
+                <p style={{ color: '#334155', fontFamily: "'JetBrains Mono', monospace", fontSize: 14, gridColumn: '1/-1' }}>
+                  Loading rooms…
+                </p>
+              )}
+              {rooms.map(room => (
+                <RoomCard 
+                  key={room.id} 
+                  room={room} 
+                  sessionActive={sessionActive} 
+                  sessionStartTime={sessionData?.started_at}
+                />
+              ))}
+            </div>
+          </>
+        ) : (
+          <HistoryTab sessions={historySessions} />
+        )}
 
         {/* ── Footer ── */}
         <div style={{ padding: '12px 32px', borderTop: '1px solid #1e2530', display: 'flex', justifyContent: 'space-between' }}>
@@ -465,7 +862,7 @@ export default function ControlRoomDashboard() {
             Stjabah · Control Room
           </span>
           <span style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 11, color: '#334155' }}>
-            polling every {POLL_MS / 1000}s
+            {activeTab === 'live' ? `polling every ${POLL_MS / 1000}s` : 'auto-refresh every 10s'}
           </span>
         </div>
 
